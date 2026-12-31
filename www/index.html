@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tính giá photocopy</title>
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#0b6e8a">
+<meta name="claude:search" content="Máy tính giá photocopy theo bậc lũy tiến, sửa được mốc số tờ và đơn giá. Lưu đơn đã thanh toán và xem doanh thu theo ngày, tháng, năm.">
+<style>
+:root{--bg:#eef1f4;--card:#fff;--ink:#14202b;--mut:#5b6875;--line:#cfd6dd;--acc:#0b6e8a;box-sizing:border-box;color-scheme:light;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#11181f;--card:#1a242d;--ink:#e8eef3;--mut:#9aa8b5;--line:#32414e;--acc:#54bcd8;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#11181f;--card:#1a242d;--ink:#e8eef3;--mut:#9aa8b5;--line:#32414e;--acc:#54bcd8;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:20px 16px}
+h1{font-size:1.3rem;margin:0 0 12px}
+h2{font-size:1rem;margin:0 0 8px}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:12px}
+input,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:7px 9px}
+input,select{width:100%}
+button{color:var(--acc);border-color:var(--acc);cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+#so,#dua{font-size:1.5rem}
+#tong{font-size:2.6rem;font-weight:700;color:var(--acc)}
+#tt{width:100%;background:var(--acc);color:var(--card);margin-top:10px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td,th{padding:4px 3px;border-top:1px solid var(--line);text-align:left}
+td:last-child,th:last-child{text-align:right}
+summary{cursor:pointer;padding:8px 0;border-top:1px solid var(--line)}
+#tin,.mut{color:var(--mut)}
+nav{display:flex;gap:8px}
+nav button{flex:1}
+nav button[aria-pressed=true]{background:var(--acc);color:var(--card)}
+</style>
+</head>
+<body>
+<main>
+<h1>Tính giá photocopy</h1>
+<nav><button data-tab="v1" aria-pressed="true">Tính tiền</button> <button data-tab="v2" aria-pressed="false">Doanh thu</button></nav>
+<p id="tin" role="status">Đang tải dữ liệu…</p>
+<div id="v1">
+<section>
+<label for="so">Số tờ</label>
+<input id="so" type="number" min="0" inputmode="numeric">
+<div id="tong" aria-live="polite"></div>
+<table id="ct"></table>
+<label for="dua">Khách đưa (đ)</label>
+<input id="dua" type="number" min="0" step="1000" inputmode="numeric">
+<div id="thoi" aria-live="polite"></div>
+<button id="tt" disabled>Đã thanh toán, lưu đơn</button>
+</section>
+<section>
+<h2>Bậc giá</h2>
+<table id="bg"></table>
+<button id="them">Thêm bậc</button>
+<button id="luugia" disabled>Lưu bảng giá</button>
+</section>
+</div>
+<div id="v2" hidden>
+<section>
+<h2>Báo cáo doanh thu</h2>
+<select id="kieu" aria-label="Xem theo"><option value="10">Theo ngày</option><option value="7">Theo tháng</option><option value="4">Theo năm</option></select>
+<p id="tc"></p>
+<button id="xuat">Tải báo cáo Excel</button>
+<p id="tbx" class="mut" role="status"></p>
+<div id="bc"></div>
+<p><button id="saoluu">Sao lưu dữ liệu</button> <label for="phuchoi">Phục hồi từ file sao lưu</label><input id="phuchoi" type="file" accept=".json"></p>
+</section>
+</div>
+</main>
+<script src="xlsx.full.min.js"></script>
+<script>
+try{
+  const tk=JSON.parse(localStorage.getItem('tk'));
+  if(tk){
+    const gop=JSON.parse(localStorage.getItem('kho'))||{};
+    for(const ten of Object.keys(tk))for(const [p,v] of Object.entries(JSON.parse(localStorage.getItem('kho:'+ten))||{})){
+      if(p==='config/gia')gop[p]??=v;else gop[p]={don:[...(gop[p]?.don||[]),...v.don]};
+    }
+    localStorage.setItem('kho',JSON.stringify(gop));localStorage.removeItem('tk');
+  }
+}catch(e){}
+</script>
+<script>
+const $=id=>document.getElementById(id);
+const tien=n=>Number(n).toLocaleString('vi-VN')+'đ';
+const lay=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}};
+let bac=[{den:10,gia:1000,co:10000},{den:30,gia:900,co:27000},{den:50,gia:800,co:40000},{den:70,gia:700,co:49000},{den:100,gia:600,co:60000},{den:0,gia:500}];
+let ngay={},db=null,sanSang=false;
+const coDinh=i=>Number(bac[i].co??bac[i].den*bac[i].gia);
+function chia(n){
+  if(!n)return [];
+  const i=bac.findIndex((b,i)=>i===bac.length-1||n<=b.den),b=bac[i];
+  const tu=i?bac[i-1].den:0,goc=i?coDinh(i-1):0,them=(n-tu)*b.gia;
+  if(i<bac.length-1&&(n===b.den||goc+them>=coDinh(i)))return [[`Giá cố định mốc ${b.den} tờ`,coDinh(i)]];
+  const kq=i?[[`${tu} tờ đầu (cố định)`,goc]]:[];
+  kq.push([`${n-tu} tờ × ${tien(b.gia)}`,them]);
+  return kq;
+}
+const hopLe=()=>bac.every((b,i)=>b.gia>=0&&(i===bac.length-1||(b.den>(i?bac[i-1].den:0)&&coDinh(i)>=(i?coDinh(i-1):0))));
+const soTo=()=>Math.max(0,Math.floor(+$('so').value||0));
+const tong=()=>chia(soTo()).reduce((s,[,v])=>s+v,0);
+function tinh(){
+  const ok=hopLe(),t=ok?tong():0;
+  $('tong').textContent=ok?tien(t):'Sửa bậc giá';
+  $('ct').innerHTML=ok?chia(soTo()).map(([ten,v])=>`<tr><td>${ten}</td><td>${tien(v)}</td></tr>`).join(''):'';
+  const d=$('dua').value;
+  $('thoi').textContent=d===''?'':+d>=t?'Tiền thối: '+tien(+d-t):'Còn thiếu: '+tien(t-d);
+  $('tt').disabled=!(sanSang&&ok&&soTo());
+  $('luugia').disabled=!(sanSang&&ok);
+}
+function veGia(){
+  $('bg').innerHTML='<tr><th>Từ tờ</th><th>Đến tờ</th><th>Giá/tờ</th><th>Cố định (đ)</th><th></th></tr>'+bac.map((b,i)=>{
+    const cuoi=i===bac.length-1;
+    return `<tr><td>${i?Number(bac[i-1].den)+1:1}</td><td>${cuoi?'trở đi':`<input type="number" min="1" data-i="${i}" data-k="den" value="${Number(b.den)}" aria-label="Đến tờ">`}</td><td><input type="number" min="0" data-i="${i}" data-k="gia" value="${Number(b.gia)}" aria-label="Đơn giá"></td><td>${cuoi?'':`<input type="number" min="0" step="1000" data-i="${i}" data-k="co" value="${coDinh(i)}" aria-label="Giá cố định của mốc">`}</td><td>${bac.length>1?`<button data-bo="${i}" aria-label="Xóa bậc">×</button>`:''}</td></tr>`;
+  }).join('');
+}
+function veBC(){
+  const k=+$('kieu').value,nhom={},mo=new Set([...document.querySelectorAll('details[open]')].map(e=>e.dataset.k));
+  let all=[];
+  for(const [d,ds] of Object.entries(ngay))ds.forEach(r=>all.push({...r,d}));
+  all.sort((a,b)=>b.t-a.t).forEach(r=>(nhom[r.d.slice(0,k)]??=[]).push(r));
+  const cong=(a,f)=>a.reduce((s,r)=>s+Number(r[f]),0);
+  const ten=s=>s.split('-').reverse().join('/');
+  $('tc').textContent=all.length?`Tất cả: ${all.length} đơn, ${cong(all,'n')} tờ, ${tien(cong(all,'tong'))}`:'Chưa có đơn nào.';
+  $('bc').innerHTML=Object.entries(nhom).map(([key,a])=>`<details data-k="${ten(key)}"${mo.has(ten(key))?' open':''}><summary><b>${ten(key)}</b>: ${tien(cong(a,'tong'))} <span class="mut">(${a.length} đơn, ${cong(a,'n')} tờ)</span></summary><table>${a.map(r=>`<tr><td>${new Date(r.t).toLocaleString('vi-VN')}</td><td>${Number(r.n)} tờ</td><td>${tien(r.tong)} <button data-xoa="${Number(r.t)}" aria-label="Xóa đơn">Xóa</button></td></tr>`).join('')}</table></details>`).join('');
+}
+async function xuatExcel(){
+  const bao=t=>$('tbx').textContent=t;
+  const don=Object.entries(ngay).flatMap(([d,ds])=>ds.map(r=>({...r,d}))).sort((a,b)=>a.t-b.t);
+  if(!don.length)return bao('Chưa có đơn nào để xuất.');
+  if(!window.XLSX)return bao('Không tải được thư viện Excel. Hãy mở lại trang.');
+  const wb=XLSX.utils.book_new();
+  const them=(ten,rows)=>{
+    const ws=XLSX.utils.aoa_to_sheet(rows);
+    ws['!cols']=rows[0].map(()=>({wch:18}));
+    XLSX.utils.book_append_sheet(wb,ws,ten);
+  };
+  const dao=s=>s.split('-').reverse().join('/');
+  for(const [ten,cot,k] of [['Theo ngày','Ngày',10],['Theo tháng','Tháng',7],['Theo năm','Năm',4]]){
+    const g={};
+    don.forEach(r=>{const x=g[r.d.slice(0,k)]??=[0,0,0];x[0]++;x[1]+=Number(r.n);x[2]+=Number(r.tong)});
+    them(ten,[[cot,'Số đơn','Số tờ','Doanh thu (đ)'],...Object.entries(g).map(([key,v])=>[dao(key),...v])]);
+  }
+  them('Chi tiết đơn',[['Ngày','Giờ','Số tờ','Thành tiền (đ)'],...don.map(r=>[dao(r.d),new Date(r.t).toLocaleTimeString('vi-VN'),Number(r.n),Number(r.tong)])]);
+  const data=new Blob([XLSX.write(wb,{bookType:'xlsx',type:'array'})],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+  const filename='doanh-thu-photocopy.xlsx';
+  try{
+    if(window.claude){
+      const dl=await window.claude.use('downloads');
+      if(!dl)return bao('Chế độ xem này không cho tải file.');
+      await dl.save({filename,data});
+    }else{
+      const a=document.createElement('a');a.href=URL.createObjectURL(data);a.download=filename;a.click();
+    }
+    bao('');
+  }catch(e){bao('Chưa tải được file. Bấm lại để thử.')}
+}
+async function ghi(duong,data){
+  try{
+    if(db)await db.doc(duong).set(data);
+    else{
+      const kho=lay('kho')||{};kho[duong]=data;
+      localStorage.setItem('kho',JSON.stringify(kho));
+    }
+    return true;
+  }catch(e){$('tin').textContent='Chưa lưu được. Kiểm tra mạng rồi bấm lại.';return false}
+}
+let ban=false;
+async function doiNgay(d,ds){
+  if(ban)return false;ban=true;
+  const ok=await ghi('days/'+d,{don:ds});
+  if(ok){ngay[d]=ds;veBC()}
+  ban=false;return ok;
+}
+$('tt').onclick=async()=>{
+  const x=new Date(),d=new Date(x-x.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+  const don={t:x.getTime(),n:soTo(),tong:tong()};
+  if(await doiNgay(d,[...(ngay[d]||[]),don])){
+    $('tin').textContent=`Đã lưu đơn ${don.n} tờ, ${tien(don.tong)}.`;
+    $('so').value=$('dua').value='';tinh();
+  }
+};
+document.addEventListener('input',e=>{
+  const {i,k}=e.target.dataset;
+  if(k==='co'&&e.target.value==='')delete bac[i].co;
+  else if(k){bac[i][k]=Math.floor(+e.target.value||0)}
+  tinh();
+});
+document.addEventListener('change',e=>{if(e.target.dataset.k){veGia();tinh()}if(e.target.id==='kieu')veBC()});
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.tab)document.querySelectorAll('[data-tab]').forEach(n=>{const chon=n===b;n.setAttribute('aria-pressed',chon);$(n.dataset.tab).hidden=!chon});
+  if(b.dataset.bo!==undefined){bac.splice(+b.dataset.bo,1);veGia();tinh()}
+  if(b.id==='xuat')await xuatExcel();
+  if(b.id==='them'){const n=bac.length;bac[n-1].den=(n>1?bac[n-2].den:0)+50;bac.push({den:0,gia:bac[n-1].gia});veGia();tinh()}
+  if(b.id==='luugia'&&await ghi('config/gia',{bac,v:3}))$('tin').textContent='Đã lưu bảng giá.';
+  if(b.dataset.xoa){
+    if(b.textContent!=='Xóa?'){b.textContent='Xóa?';return}
+    const t=+b.dataset.xoa,d=Object.keys(ngay).find(d=>ngay[d].some(r=>r.t===t));
+    if(d)await doiNgay(d,ngay[d].filter(r=>r.t!==t));
+  }
+});
+function xong(){sanSang=true;$('tin').textContent=db?'':'Dữ liệu đang lưu trong trình duyệt này.';veBC();tinh()}
+(async()=>{
+  try{db=window.claude?await window.claude.use('db'):null}catch(e){db=null}
+  if(!db){
+    const kho=lay('kho')||{};
+    for(const [p,v] of Object.entries(kho)){
+      if(p==='config/gia'){if(v.v===3){bac=v.bac;veGia()}}else ngay[p.slice(5)]=v.don;
+    }
+    xong();return;
+  }
+  let coGia=false,coDon=false;
+  const loi=()=>$('tin').textContent='Không tải được dữ liệu. Hãy mở lại trang.';
+  db.doc('config/gia').onSnapshot(s=>{
+    if(s.exists&&s.data().v===3){bac=s.data().bac.map(b=>({...b}));veGia();tinh()}
+    if(!s.metadata?.fromCache){coGia=true;if(coDon)xong()}
+  },loi);
+  db.collection('days').onSnapshot(q=>{
+    q.docs.forEach(s=>ngay[s.id]=[...s.data().don]);
+    veBC();
+    if(!q.metadata?.fromCache){coDon=true;if(coGia)xong()}
+  },loi);
+})();
+veGia();tinh();
+$('saoluu').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([localStorage.getItem('kho')||'{}'],{type:'application/json'}));
+  a.download='sao-luu-photocopy.json';a.click();
+};
+$('phuchoi').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{
+    const kho=JSON.parse(await f.text()),so=x=>Number.isFinite(x);
+    const ok=Object.entries(kho).every(([p,v])=>p==='config/gia'?v.bac.length&&v.bac.every(b=>so(b.den)&&so(b.gia)):/^days\/\d{4}-\d\d-\d\d$/.test(p)&&v.don.every(r=>so(r.t)&&so(r.n)&&so(r.tong)));
+    if(!ok)throw 0;
+    if(!confirm('Thay toàn bộ dữ liệu trên máy này bằng file sao lưu?'))return;
+    localStorage.setItem('kho',JSON.stringify(kho));location.reload();
+  }catch(x){$('tbx').textContent='File sao lưu không hợp lệ.'}
+};
+const C=window.Capacitor;
+if(C?.isNativePlatform()){
+  const goc=HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click=function(){
+    if(!this.download)return goc.call(this);
+    const ten=this.download;
+    fetch(this.href).then(r=>r.blob()).then(b=>new Promise((ok,loi)=>{const f=new FileReader();f.onload=()=>ok(f.result.split(',')[1]);f.onerror=loi;f.readAsDataURL(b)}))
+      .then(data=>C.Plugins.Filesystem.writeFile({path:ten,data,directory:'CACHE'}))
+      .then(r=>C.Plugins.Share.share({files:[r.uri]}))
+      .catch(()=>alert('Chưa chia sẻ được file.'));
+  };
+}
+navigator.storage?.persist?.();
+</script>
+</body>
+</html>
